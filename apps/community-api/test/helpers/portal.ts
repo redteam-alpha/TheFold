@@ -19,6 +19,22 @@ import { MemoryGateway } from './memoryGateway.js';
 export const BASE = 'thefold.test';
 let n = 0;
 
+type Fetch = (path: string, init: RequestInit) => Response | Promise<Response>;
+
+/**
+ * The `Origin` a browser puts on a form post (or same-origin fetch) from one of our pages, per the Fetch spec:
+ * the literal `null` when the page's referrer policy is `no-referrer`, otherwise the page's own origin. Read from
+ * what the server actually sends, so a page that tells browsers to hide their origin fails every form test, as it
+ * failed in Firefox on the VM (2026-12-05).
+ */
+export async function browserOrigin(fetchFrom: Fetch, host: string): Promise<string> {
+  const page = await fetchFrom('/sign-in', { headers: { host } });
+  const header = page.headers.get('referrer-policy');
+  const meta = /<meta name="referrer" content="([^"]+)"/.exec(await page.text())?.[1];
+  // The stricter of the two wins in a browser; either one saying no-referrer is enough to send `null`.
+  return header === 'no-referrer' || meta === 'no-referrer' ? 'null' : `http://${host}`;
+}
+
 /**
  * A church with its own API, clock, outbox, memory Twenty and inbox, plus helpers to put people, groups and
  * memberships in its read models and to sign a person in through the real emailed-link flow.
@@ -43,8 +59,17 @@ export async function portalChurch(db: TestDb) {
   });
   const host = `${slug}.${BASE}`;
   const inT = <T>(fn: Parameters<typeof withTenant<T>>[2]) => withTenant(db.appPool, t.id, fn);
-  const req = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-    app.request(path, { ...init, headers: { host, ...init.headers } });
+  // Posts carry the Origin a browser would send under the referrer policy our pages declare.
+  const req = async (
+    path: string,
+    init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {},
+  ) => {
+    const headers: Record<string, string> = { host, ...init.headers };
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && !('origin' in headers))
+      headers['origin'] = await browserOrigin((p, i) => app.request(p, i), host);
+    return app.request(path, { ...init, headers });
+  };
 
   const person = (id: string, over: Partial<PersonReadInput> = {}) =>
     inT((c) =>

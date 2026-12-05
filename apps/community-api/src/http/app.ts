@@ -49,7 +49,10 @@ export function buildApi(deps: ApiDeps): Hono {
   const cardLimiter = new WindowLimiter(deps.cardRateLimit, TEN_MINUTES, () => now().getTime());
   const app = new Hono();
 
-  app.use('*', secureHeaders());
+  // `same-origin`, not the default `no-referrer`: under no-referrer browsers send `Origin: null` on every form post,
+  // and the cross-site check (http/portal.ts, sameOrigin) then refuses all of them, as it did in Firefox on the VM.
+  // `same-origin` still keeps the sign-in link's token out of the Referer sent to any other site.
+  app.use('*', secureHeaders({ referrerPolicy: 'same-origin' }));
 
   app.onError((error, c) => {
     deps.log.error('http.unhandled', { path: c.req.path, ...errorFields(error) });

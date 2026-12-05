@@ -56,13 +56,19 @@ export function mountPortal(app: Hono, d: PortalDeps): void {
   );
   const cookieName = d.options?.secureCookies ? '__Host-fold_session' : 'fold_session';
 
+  /**
+   * A post from one of our own pages. Browsers send the page's origin because our pages set
+   * `Referrer-Policy: same-origin` (http/app.ts and the meta tag below). The literal `Origin: null` is refused: a page
+   * on another site, or on another church's subdomain of the same domain (same-site, so the Lax cookie still goes
+   * along), can send it too.
+   */
   const sameOrigin = (c: Context): boolean => {
     const origin = c.req.header('origin');
-    if (!origin) return true; // not a browser form or fetch (curl, the tests): nothing to forge
+    if (!origin) return true; // not a browser form or fetch (curl, scripts): nothing to forge
     try {
       return new URL(origin).host === d.hostOf(c);
     } catch {
-      return false;
+      return false; // `null`, or not a URL at all
     }
   };
 
@@ -388,7 +394,7 @@ const layout = (church: string, title: string, body: Body) =>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="referrer" content="no-referrer" />
+        <meta name="referrer" content="same-origin" />
         <title>${title} · ${church}</title>
         <style>
           :root {

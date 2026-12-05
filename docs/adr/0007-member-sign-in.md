@@ -38,6 +38,13 @@ people are entered twice. Sign-in must never tell a stranger who belongs to a ch
   effect at once.
 - Every state-changing request that carries an `Origin` header must come from the same host. Together with
   `SameSite=Lax`, that stops other sites from posting on a member's behalf.
+- `Origin: null` is refused, because another site, or another church's subdomain, can send it too. For browsers to
+  send a real `Origin`, the pages use `Referrer-Policy: same-origin`, both as a header and as a meta tag.
+  - The first version used `no-referrer`. Under it, Firefox sent `Origin: null` on every form post, so sign-in could
+    not work at all (seen on the VM, 2026-12-05).
+  - `same-origin` still keeps the sign-in token out of any `Referer` sent to another site.
+  - The tests send the `Origin` a browser would send under whatever policy the pages declare
+    (`test/helpers/portal.ts`, `browserOrigin`).
 
 **Linking an account to a person** (`decidePortalLink` in `packages/core`, with property tests):
 

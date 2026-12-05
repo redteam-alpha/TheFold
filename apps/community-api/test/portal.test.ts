@@ -9,6 +9,7 @@ import type { MailMessage } from '../src/mail/mailer.js';
 import { processOutbox } from '../src/workers/outbox.js';
 import { createTestDatabase, dbAvailable, seedTenant, type TestDb } from './helpers/db.js';
 import { MemoryGateway } from './helpers/memoryGateway.js';
+import { browserOrigin } from './helpers/portal.js';
 
 const KEK = Buffer.alloc(32, 9);
 const BASE = 'thefold.test';
@@ -48,8 +49,17 @@ describe.skipIf(!dbAvailable)('member sign-in (ADR 0007)', () => {
       portal: opts.signIn === false ? null : { secureCookies: false, signInRateLimit: 5 },
     });
     const host = `${slug}.${BASE}`;
-    const req = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-      app.request(path, { ...init, headers: { host, ...init.headers } });
+    // Posts carry the Origin a browser would send under the referrer policy our pages declare (see browserOrigin).
+    const req = async (
+      path: string,
+      init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {},
+    ) => {
+      const headers: Record<string, string> = { host, ...init.headers };
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && !('origin' in headers))
+        headers['origin'] = await browserOrigin((p, i) => app.request(p, i), host);
+      return app.request(path, { ...init, headers });
+    };
 
     const person = (id: string, over: Partial<PersonReadInput> = {}) =>
       withTenant(db.appPool, t.id, (c) =>
@@ -297,6 +307,39 @@ describe.skipIf(!dbAvailable)('member sign-in (ADR 0007)', () => {
       pruneSignIns(x, new Date(Date.now() + 2 * 86_400_000)),
     );
     expect(await jobs()).toBe(0);
+  });
+
+  it('lets a real browser post its forms: pages ask for same-origin referrers, so the Origin header is real', async () => {
+    // Under `no-referrer` browsers send `Origin: null` on every form post, and the cross-site check refused all
+    // of them: Firefox on the VM could not sign in at all (2026-12-05).
+    const c = await church();
+    for (const path of ['/sign-in', '/', '/v1/me', '/healthz']) {
+      const res = await c.req(path);
+      expect(res.headers.get('referrer-policy'), path).toBe('same-origin');
+    }
+    const page = await (await c.req('/sign-in')).text();
+    expect(page).toContain('<meta name="referrer" content="same-origin" />');
+
+    // What Firefox now sends from our own page goes through.
+    const posted = await c.req('/sign-in', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: `http://${c.host}`,
+      },
+      body: 'email=someone%40example.com',
+    });
+    expect(posted.status).toBe(200);
+    expect(await posted.text()).toContain('If this church has that address on file');
+
+    // `null` stays refused: a page on another site, or on another church's subdomain, can send it too.
+    const opaque = await c.req('/sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'null' },
+      body: 'email=someone%40example.com',
+    });
+    expect(opaque.status).toBe(403);
+    expect((await c.ask('someone@example.com', { origin: 'null' })).status).toBe(403);
   });
 
   it('serves the sign-in form and a "check your email" page that says the same for everyone', async () => {
