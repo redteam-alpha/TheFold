@@ -22,16 +22,21 @@ let n = 0;
 type Fetch = (path: string, init: RequestInit) => Response | Promise<Response>;
 
 /**
- * The `Origin` a browser puts on a form post (or same-origin fetch) from one of our pages, per the Fetch spec:
- * the literal `null` when the page's referrer policy is `no-referrer`, otherwise the page's own origin. Read from
- * what the server actually sends, so a page that tells browsers to hide their origin fails every form test, as it
- * failed in Firefox on the VM (2026-12-05).
+ * The `Origin` a browser puts on a form post from one of our pages, per the Fetch spec: the literal `null` when the
+ * page's referrer policy is `no-referrer`, otherwise the page's own origin. Read from what the server actually
+ * sends, so pages that tell browsers to hide their origin fail every form test, as they failed in Firefox on the VM
+ * (2026-12-05).
+ *
+ * Deliberately stricter than a browser in two ways, so it can only hide a regression by refusing too much:
+ * - a browser lets the page's `<meta name="referrer">` override the header, but here either one saying
+ *   `no-referrer` gives `null`;
+ * - a browser's same-origin `fetch()` is a CORS-mode request and always sends the real origin, but the tests use
+ *   this for every POST, PUT and DELETE. The pages have no scripts, so in practice every browser post is a form.
  */
 export async function browserOrigin(fetchFrom: Fetch, host: string): Promise<string> {
   const page = await fetchFrom('/sign-in', { headers: { host } });
   const header = page.headers.get('referrer-policy');
   const meta = /<meta name="referrer" content="([^"]+)"/.exec(await page.text())?.[1];
-  // The stricter of the two wins in a browser; either one saying no-referrer is enough to send `null`.
   return header === 'no-referrer' || meta === 'no-referrer' ? 'null' : `http://${host}`;
 }
 

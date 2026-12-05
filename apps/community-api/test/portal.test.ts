@@ -30,7 +30,7 @@ describe.skipIf(!dbAvailable)('member sign-in (ADR 0007)', () => {
   });
 
   /** A fresh church with its own API, clock, outbox and inbox of sent mail. */
-  async function church(opts: { signIn?: boolean } = {}) {
+  async function church(opts: { signIn?: boolean; defaultChurch?: boolean } = {}) {
     const slug = `signin-${++n}`;
     const t = await seedTenant(db, slug);
     const clock = { now: new Date('2026-10-02T12:00:00Z') };
@@ -40,7 +40,7 @@ describe.skipIf(!dbAvailable)('member sign-in (ADR 0007)', () => {
       pool: db.appPool,
       kek: KEK,
       log: createLogger('debug', (l) => lines.push(l)),
-      tenancy: { baseDomain: BASE, defaultSubdomain: null },
+      tenancy: { baseDomain: BASE, defaultSubdomain: opts.defaultChurch ? slug : null },
       trustProxy: false,
       turnstileSecret: null,
       cardRateLimit: 5,
@@ -340,6 +340,41 @@ describe.skipIf(!dbAvailable)('member sign-in (ADR 0007)', () => {
     });
     expect(opaque.status).toBe(403);
     expect((await c.ask('someone@example.com', { origin: 'null' })).status).toBe(403);
+  });
+
+  it('works at an IP address with a port, through the default church, as on the VM', async () => {
+    // The exact setup that failed in Firefox: http://192.168.51.10:4000, one church, no subdomain.
+    const c = await church({ defaultChurch: true });
+    await c.person(ADA, { emails: ['ada@example.com'] });
+    const vm = { host: '192.168.51.10:4000', origin: 'http://192.168.51.10:4000' };
+    const asked = await c.req('/sign-in', {
+      method: 'POST',
+      headers: { ...vm, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'email=ada%40example.com',
+    });
+    expect(asked.status).toBe(200);
+    await c.deliver();
+    const token = c.tokenIn(c.sent.at(-1)) as string;
+    const confirmed = await c.req('/sign-in/confirm', {
+      method: 'POST',
+      headers: { ...vm, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+    });
+    expect(confirmed.status).toBe(303);
+    const cookie = c.cookieOf(confirmed);
+    const home = await c.req('/', { headers: { host: vm.host, cookie } });
+    expect(await home.text()).toContain('Welcome, Ada');
+    // The same address without its port is another origin.
+    const portless = await c.req('/sign-in', {
+      method: 'POST',
+      headers: {
+        host: vm.host,
+        origin: 'http://192.168.51.10',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: 'email=ada%40example.com',
+    });
+    expect(portless.status).toBe(403);
   });
 
   it('serves the sign-in form and a "check your email" page that says the same for everyone', async () => {

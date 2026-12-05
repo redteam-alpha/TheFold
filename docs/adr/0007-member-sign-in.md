@@ -45,6 +45,11 @@ people are entered twice. Sign-in must never tell a stranger who belongs to a ch
   - `same-origin` still keeps the sign-in token out of any `Referer` sent to another site.
   - The tests send the `Origin` a browser would send under whatever policy the pages declare
     (`test/helpers/portal.ts`, `browserOrigin`).
+  - Known limit: a post with no `Origin` at all is accepted, so scripts and `curl` work. Every current browser
+    sends `Origin` on cross-site posts (Firefox since version 70, in 2019), but a much older browser would get past this
+    check. Only a CSRF token would close that, a design change not made yet. Sign-in is exposed in any browser in
+    a smaller way: a page can send someone to an attacker's `/sign-in/confirm?token=…`, and one press of Continue
+    signs them in as the attacker. The pages cannot be framed (`X-Frame-Options: SAMEORIGIN`).
 
 **Linking an account to a person** (`decidePortalLink` in `packages/core`, with property tests):
 
